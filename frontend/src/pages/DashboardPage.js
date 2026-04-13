@@ -34,6 +34,7 @@ import {
   CaretDown,
   X,
   Spinner,
+  Check,
 } from '@phosphor-icons/react';
 import axios from 'axios';
 
@@ -52,6 +53,7 @@ export default function DashboardPage() {
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
   
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [selectedDocuments, setSelectedDocuments] = useState([]);
@@ -96,32 +98,66 @@ export default function DashboardPage() {
   };
 
   const handleUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      setUploadError('Only PDF files are allowed');
+    const nonPdf = files.filter(f => !f.name.toLowerCase().endsWith('.pdf'));
+    if (nonPdf.length > 0) {
+      setUploadError(`${nonPdf.length} file(s) skipped — only PDFs are allowed`);
+    }
+    
+    const pdfFiles = files.filter(f => f.name.toLowerCase().endsWith('.pdf'));
+    if (pdfFiles.length === 0) {
+      setUploadError('No valid PDF files selected');
       return;
     }
     
     setUploading(true);
     setUploadError('');
+    setUploadProgress({ done: 0, total: pdfFiles.length });
     
-    const formData = new FormData();
-    formData.append('file', file);
-    
-    try {
-      await axios.post(`${API_URL}/api/documents/upload`, formData, {
-        withCredentials: true,
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      await fetchDocuments();
-      setUploadDialogOpen(false);
-    } catch (error) {
-      setUploadError(error.response?.data?.detail || 'Failed to upload document');
-    } finally {
-      setUploading(false);
+    if (pdfFiles.length === 1) {
+      // Single file — use original endpoint
+      const formData = new FormData();
+      formData.append('file', pdfFiles[0]);
+      try {
+        await axios.post(`${API_URL}/api/documents/upload`, formData, {
+          withCredentials: true,
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        setUploadProgress({ done: 1, total: 1 });
+      } catch (error) {
+        setUploadError(error.response?.data?.detail || 'Failed to upload document');
+      }
+    } else {
+      // Bulk upload
+      const formData = new FormData();
+      pdfFiles.forEach(file => formData.append('files', file));
+      try {
+        const response = await axios.post(`${API_URL}/api/documents/upload-bulk`, formData, {
+          withCredentials: true,
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        const { total_uploaded, total_errors, errors } = response.data;
+        setUploadProgress({ done: total_uploaded, total: pdfFiles.length });
+        if (total_errors > 0) {
+          setUploadError(`${total_uploaded} uploaded, ${total_errors} failed: ${errors.map(e => e.filename).join(', ')}`);
+        }
+      } catch (error) {
+        setUploadError(error.response?.data?.detail || 'Failed to upload documents');
+      }
     }
+    
+    await fetchDocuments();
+    setUploading(false);
+    
+    // Auto-close after success if no errors
+    if (!uploadError) {
+      setTimeout(() => setUploadDialogOpen(false), 800);
+    }
+    
+    // Reset file input
+    e.target.value = '';
   };
 
   const handleDelete = async (documentId) => {
@@ -415,15 +451,35 @@ export default function DashboardPage() {
       </main>
 
       {/* Upload Dialog */}
-      <Dialog open={uploadDialogOpen} onOpenChange={setUploadDialogOpen}>
+      <Dialog open={uploadDialogOpen} onOpenChange={(open) => { setUploadDialogOpen(open); if (!open) { setUploadError(''); setUploadProgress({ done: 0, total: 0 }); } }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="font-['Chivo'] text-xl">Upload Document</DialogTitle>
+            <DialogTitle className="font-['Chivo'] text-xl">Upload Documents</DialogTitle>
           </DialogHeader>
           <div className="py-4">
             {uploadError && (
               <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-sm mb-4 text-sm" data-testid="upload-error">
                 {uploadError}
+              </div>
+            )}
+            {uploading && uploadProgress.total > 0 && (
+              <div className="mb-4" data-testid="upload-progress">
+                <div className="flex justify-between text-sm text-[#6B7280] mb-1">
+                  <span>Processing {uploadProgress.total} file{uploadProgress.total > 1 ? 's' : ''}...</span>
+                  <span>{uploadProgress.done}/{uploadProgress.total}</span>
+                </div>
+                <div className="w-full bg-[#E5E7EB] rounded-full h-2">
+                  <div
+                    className="bg-[#002FA7] h-2 rounded-full transition-all duration-300"
+                    style={{ width: `${(uploadProgress.done / uploadProgress.total) * 100}%` }}
+                  ></div>
+                </div>
+              </div>
+            )}
+            {!uploading && uploadProgress.done > 0 && !uploadError && (
+              <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-sm mb-4 text-sm flex items-center gap-2" data-testid="upload-success">
+                <Check size={16} weight="bold" />
+                {uploadProgress.done} file{uploadProgress.done > 1 ? 's' : ''} uploaded successfully
               </div>
             )}
             <label
@@ -435,13 +491,14 @@ export default function DashboardPage() {
               ) : (
                 <>
                   <Upload size={32} className="text-[#6B7280] mb-2" />
-                  <p className="text-sm text-[#6B7280]">Click to upload or drag and drop</p>
-                  <p className="text-xs text-[#9CA3AF] mt-1">PDF files only</p>
+                  <p className="text-sm text-[#6B7280]">Click to select files</p>
+                  <p className="text-xs text-[#9CA3AF] mt-1">PDF files only — select multiple files at once</p>
                 </>
               )}
               <input
                 type="file"
                 accept=".pdf"
+                multiple
                 onChange={handleUpload}
                 className="hidden"
                 disabled={uploading}

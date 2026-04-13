@@ -20,6 +20,7 @@ class PDFIndexerAPITester:
         self.tests_passed = 0
         self.user_data = None
         self.uploaded_doc_id = None
+        self.report_id = None
 
     def log(self, message):
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {message}")
@@ -214,6 +215,103 @@ startxref
             except:
                 pass
 
+    def test_bulk_upload(self):
+        """Test bulk PDF document upload"""
+        # Create multiple test PDF files
+        pdf_content = b"""%PDF-1.4
+1 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+
+2 0 obj
+<<
+/Type /Pages
+/Kids [3 0 R]
+/Count 1
+>>
+endobj
+
+3 0 obj
+<<
+/Type /Page
+/Parent 2 0 R
+/MediaBox [0 0 612 792]
+/Contents 4 0 R
+>>
+endobj
+
+4 0 obj
+<<
+/Length 44
+>>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+(Bulk Test PDF Document) Tj
+ET
+endstream
+endobj
+
+xref
+0 5
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000206 00000 n 
+trailer
+<<
+/Size 5
+/Root 1 0 R
+>>
+startxref
+300
+%%EOF"""
+        
+        # Create temporary PDF files
+        temp_files = []
+        try:
+            for i in range(3):  # Create 3 test PDFs
+                tmp_file = tempfile.NamedTemporaryFile(suffix=f'_bulk_{i}.pdf', delete=False)
+                tmp_file.write(pdf_content)
+                tmp_file.close()
+                temp_files.append(tmp_file.name)
+            
+            # Prepare files for bulk upload
+            files = []
+            for i, file_path in enumerate(temp_files):
+                with open(file_path, 'rb') as f:
+                    files.append(('files', (f'bulk_test_{i}.pdf', f.read(), 'application/pdf')))
+            
+            success, response = self.run_test(
+                "Bulk Document Upload",
+                "POST",
+                "documents/upload-bulk",
+                200,
+                files=files
+            )
+            
+            if success and response:
+                uploaded = response.get('uploaded', [])
+                errors = response.get('errors', [])
+                self.log(f"   Bulk upload: {len(uploaded)} uploaded, {len(errors)} errors")
+                if uploaded:
+                    self.uploaded_doc_id = uploaded[0].get('id')  # Use first uploaded doc for other tests
+                    self.log(f"   Using bulk uploaded document ID: {self.uploaded_doc_id}")
+            
+            return success
+        finally:
+            # Clean up temp files
+            for file_path in temp_files:
+                try:
+                    os.unlink(file_path)
+                except:
+                    pass
+
     def test_get_documents(self):
         """Test getting user documents"""
         success, response = self.run_test(
@@ -337,9 +435,60 @@ startxref
         
         if success and response:
             content = response.get('content', '')
+            self.report_id = response.get('id')  # Store report ID for PDF export test
             self.log(f"   Report generated: {content[:100]}{'...' if len(content) > 100 else ''}")
+            self.log(f"   Report ID: {self.report_id}")
         
         return success
+
+    def test_export_report_pdf(self):
+        """Test PDF export of report"""
+        if not self.report_id:
+            self.log("❌ Export Report PDF - No report ID")
+            self.tests_run += 1
+            return False
+        
+        url = f"{self.base_url}/api/reports/{self.report_id}/pdf"
+        
+        self.tests_run += 1
+        self.log(f"🔍 Testing Export Report PDF...")
+        
+        try:
+            response = self.session.get(url)
+            
+            success = response.status_code == 200
+            if success:
+                self.tests_passed += 1
+                self.log(f"✅ Export Report PDF - Status: {response.status_code}")
+                
+                # Check if response is actually a PDF
+                content_type = response.headers.get('content-type', '')
+                if 'application/pdf' in content_type:
+                    self.log(f"   PDF Content-Type: {content_type}")
+                    self.log(f"   PDF Size: {len(response.content)} bytes")
+                    
+                    # Basic PDF validation - check for PDF header
+                    if response.content.startswith(b'%PDF'):
+                        self.log("   ✅ Valid PDF format detected")
+                        return True
+                    else:
+                        self.log("   ❌ Invalid PDF format - missing PDF header")
+                        return False
+                else:
+                    self.log(f"   ❌ Wrong content type: {content_type}")
+                    return False
+            else:
+                self.log(f"❌ Export Report PDF - Expected 200, got {response.status_code}")
+                try:
+                    error_detail = response.json().get('detail', 'No detail')
+                    self.log(f"   Error: {error_detail}")
+                except:
+                    self.log(f"   Response: {response.text[:200]}")
+                return False
+
+        except Exception as e:
+            self.log(f"❌ Export Report PDF - Error: {str(e)}")
+            return False
 
     def test_get_reports(self):
         """Test getting user reports"""
@@ -392,12 +541,14 @@ startxref
             self.test_login_admin,
             self.test_auth_me,
             self.test_document_upload,
+            self.test_bulk_upload,
             self.test_get_documents,
             self.test_get_document_detail,
             self.test_search_documents,
             self.test_ai_inquiry,
             self.test_get_inquiries,
             self.test_generate_report,
+            self.test_export_report_pdf,
             self.test_get_reports,
             self.test_delete_document,
             self.test_logout

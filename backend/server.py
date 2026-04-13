@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends, UploadFile, File, Form
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -392,6 +392,72 @@ async def upload_document(
         "uploaded_at": doc_data["uploaded_at"].isoformat()
     }
 
+@api_router.post("/documents/upload-bulk")
+async def upload_documents_bulk(
+    files: List[UploadFile] = File(...),
+    user: dict = Depends(get_current_user)
+):
+    results = []
+    errors = []
+    
+    for file in files:
+        if not file.filename.lower().endswith('.pdf'):
+            errors.append({"filename": file.filename, "error": "Not a PDF file"})
+            continue
+        
+        file_id = str(uuid.uuid4())
+        filename = f"{file_id}.pdf"
+        file_path = UPLOAD_DIR / filename
+        
+        try:
+            async with aiofiles.open(file_path, 'wb') as out_file:
+                content = await file.read()
+                await out_file.write(content)
+            
+            doc = fitz.open(str(file_path))
+            page_count = len(doc)
+            full_text = ""
+            pages_text = []
+            
+            for page_num, page in enumerate(doc):
+                page_text = page.get_text()
+                full_text += page_text + "\n"
+                pages_text.append({"page_number": page_num + 1, "text": page_text})
+            
+            doc.close()
+            word_count = len(full_text.split())
+            
+            doc_data = {
+                "filename": filename,
+                "original_filename": file.filename,
+                "file_path": str(file_path),
+                "user_id": user["_id"],
+                "page_count": page_count,
+                "word_count": word_count,
+                "full_text": full_text,
+                "pages": pages_text,
+                "uploaded_at": datetime.now(timezone.utc)
+            }
+            result = await db.documents.insert_one(doc_data)
+            
+            results.append({
+                "id": str(result.inserted_id),
+                "filename": filename,
+                "original_filename": file.filename,
+                "page_count": page_count,
+                "word_count": word_count,
+                "uploaded_at": doc_data["uploaded_at"].isoformat()
+            })
+        except Exception as e:
+            logger.error(f"Error processing {file.filename}: {e}")
+            errors.append({"filename": file.filename, "error": str(e)})
+            try:
+                os.remove(file_path)
+            except:
+                pass
+    
+    return {"uploaded": results, "errors": errors, "total_uploaded": len(results), "total_errors": len(errors)}
+
 @api_router.get("/documents")
 async def get_documents(user: dict = Depends(get_current_user)):
     cursor = db.documents.find(
@@ -734,6 +800,172 @@ async def get_report(report_id: str, user: dict = Depends(get_current_user)):
         "content": report["content"],
         "created_at": report["created_at"].isoformat() if isinstance(report["created_at"], datetime) else report["created_at"]
     }
+
+    return {
+        "id": str(report["_id"]),
+        "report_type": report["report_type"],
+        "document_ids": report["document_ids"],
+        "content": report["content"],
+        "created_at": report["created_at"].isoformat() if isinstance(report["created_at"], datetime) else report["created_at"]
+    }
+
+@api_router.get("/reports/{report_id}/pdf")
+async def export_report_pdf(report_id: str, user: dict = Depends(get_current_user)):
+    try:
+        report = await db.reports.find_one({
+            "_id": ObjectId(report_id),
+            "user_id": user["_id"]
+        })
+    except:
+        raise HTTPException(status_code=404, detail="Report not found")
+    
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    
+    import io
+    
+    # Create PDF using PyMuPDF
+    pdf_doc = fitz.open()
+    
+    content = report["content"]
+    report_type = report["report_type"]
+    created_at = report["created_at"].strftime("%B %d, %Y") if isinstance(report["created_at"], datetime) else str(report["created_at"])
+    
+    # Split content into lines
+    lines = content.split('\n')
+    
+    # Page settings
+    page_width = 595  # A4
+    page_height = 842
+    margin_left = 60
+    margin_right = 60
+    margin_top = 70
+    margin_bottom = 60
+    usable_width = page_width - margin_left - margin_right
+    
+    # Fonts
+    font_title = "helv"
+    font_body = "helv"
+    
+    # Create first page with title
+    page = pdf_doc.new_page(width=page_width, height=page_height)
+    y = margin_top
+    
+    # Title bar
+    title_rect = fitz.Rect(margin_left, y, page_width - margin_right, y + 35)
+    page.draw_rect(title_rect, color=(0, 0.184, 0.655), fill=(0, 0.184, 0.655))
+    page.insert_text(
+        (margin_left + 12, y + 24),
+        f"{report_type.upper()} REPORT",
+        fontname=font_title, fontsize=16, color=(1, 1, 1)
+    )
+    y += 50
+    
+    # Date
+    page.insert_text(
+        (margin_left, y),
+        f"Generated: {created_at}",
+        fontname=font_body, fontsize=9, color=(0.42, 0.45, 0.50)
+    )
+    y += 30
+    
+    # Separator line
+    page.draw_line(fitz.Point(margin_left, y), fitz.Point(page_width - margin_right, y), color=(0.9, 0.9, 0.9), width=0.5)
+    y += 20
+    
+    # Render content lines
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            y += 8
+            if y > page_height - margin_bottom:
+                page = pdf_doc.new_page(width=page_width, height=page_height)
+                y = margin_top
+            continue
+        
+        # Determine style
+        is_h1 = stripped.startswith('# ') and not stripped.startswith('## ')
+        is_h2 = stripped.startswith('## ') and not stripped.startswith('### ')
+        is_h3 = stripped.startswith('### ')
+        is_bullet = stripped.startswith('- ') or stripped.startswith('* ')
+        is_numbered = len(stripped) > 2 and stripped[0].isdigit() and '. ' in stripped[:5]
+        is_bold_line = stripped.startswith('**') and stripped.endswith('**')
+        
+        if is_h1:
+            text = stripped.replace('# ', '', 1)
+            fontsize = 16
+            color = (0, 0.184, 0.655)
+            fontname = font_title
+            y += 8
+        elif is_h2:
+            text = stripped.replace('## ', '', 1)
+            fontsize = 13
+            color = (0, 0.184, 0.655)
+            fontname = font_title
+            y += 6
+        elif is_h3:
+            text = stripped.replace('### ', '', 1)
+            fontsize = 11
+            color = (0.04, 0.04, 0.04)
+            fontname = font_title
+            y += 4
+        elif is_bold_line:
+            text = stripped.strip('*')
+            fontsize = 10
+            color = (0.04, 0.04, 0.04)
+            fontname = font_title
+        elif is_bullet:
+            text = "  •  " + stripped[2:]
+            fontsize = 10
+            color = (0.15, 0.15, 0.15)
+            fontname = font_body
+        elif is_numbered:
+            text = "  " + stripped
+            fontsize = 10
+            color = (0.15, 0.15, 0.15)
+            fontname = font_body
+        else:
+            text = stripped.replace('**', '')
+            fontsize = 10
+            color = (0.15, 0.15, 0.15)
+            fontname = font_body
+        
+        # Word-wrap long lines
+        words = text.split()
+        current_line = ""
+        for word in words:
+            test_line = current_line + (" " if current_line else "") + word
+            text_width = fitz.get_text_length(test_line, fontname=fontname, fontsize=fontsize)
+            if text_width > usable_width and current_line:
+                if y > page_height - margin_bottom:
+                    page = pdf_doc.new_page(width=page_width, height=page_height)
+                    y = margin_top
+                page.insert_text((margin_left, y), current_line, fontname=fontname, fontsize=fontsize, color=color)
+                y += fontsize + 5
+                current_line = word
+            else:
+                current_line = test_line
+        
+        if current_line:
+            if y > page_height - margin_bottom:
+                page = pdf_doc.new_page(width=page_width, height=page_height)
+                y = margin_top
+            page.insert_text((margin_left, y), current_line, fontname=fontname, fontsize=fontsize, color=color)
+            y += fontsize + 5
+    
+    # Save to buffer
+    pdf_buffer = io.BytesIO()
+    pdf_doc.save(pdf_buffer)
+    pdf_doc.close()
+    pdf_buffer.seek(0)
+    
+    filename = f"report-{report_type}-{report_id}.pdf"
+    
+    return StreamingResponse(
+        pdf_buffer,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
 
 # ============== HEALTH CHECK ==============
 

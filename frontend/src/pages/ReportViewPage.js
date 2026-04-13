@@ -21,6 +21,7 @@ export default function ReportViewPage() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const fetchReport = useCallback(async () => {
     try {
@@ -49,6 +50,30 @@ export default function ReportViewPage() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!report) return;
+    setDownloadingPdf(true);
+    try {
+      const response = await axios.get(`${API_URL}/api/reports/${reportId}/pdf`, {
+        withCredentials: true,
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `report-${report.report_type}-${reportId}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('PDF download failed:', err);
+      alert('Failed to download PDF. Please try again.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   if (loading) {
@@ -86,15 +111,30 @@ export default function ReportViewPage() {
                 <span className="hidden sm:inline">Back to Dashboard</span>
               </Link>
             </div>
-            <Button
-              onClick={handleDownload}
-              variant="outline"
-              className="border-[#E5E7EB] hover:bg-[#F3F4F6]"
-              data-testid="download-report"
-            >
-              <DownloadSimple size={16} className="mr-1.5" />
-              Download
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={handleDownloadPdf}
+                disabled={downloadingPdf}
+                className="bg-[#002FA7] hover:bg-[#001d6e] text-white"
+                data-testid="download-report-pdf"
+              >
+                {downloadingPdf ? (
+                  <Spinner size={16} className="animate-spin mr-1.5" />
+                ) : (
+                  <FilePdf size={16} className="mr-1.5" />
+                )}
+                {downloadingPdf ? 'Generating...' : 'Download PDF'}
+              </Button>
+              <Button
+                onClick={handleDownload}
+                variant="outline"
+                className="border-[#E5E7EB] hover:bg-[#F3F4F6]"
+                data-testid="download-report-md"
+              >
+                <DownloadSimple size={16} className="mr-1.5" />
+                Markdown
+              </Button>
+            </div>
           </div>
         </div>
       </header>
