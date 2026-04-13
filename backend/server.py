@@ -110,7 +110,7 @@ def create_access_token(user_id: str, email: str) -> str:
     payload = {
         "sub": user_id,
         "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        "exp": datetime.now(timezone.utc) + timedelta(hours=1),
         "type": "access"
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -203,7 +203,7 @@ async def register(user_data: UserRegister, request: Request):
         "name": user_data.name,
         "role": "user"
     })
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=900, path="/")
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
     return response
 
@@ -240,7 +240,7 @@ async def login(user_data: UserLogin, request: Request):
         "name": user["name"],
         "role": user["role"]
     })
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=900, path="/")
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
     return response
 
@@ -279,7 +279,7 @@ async def refresh_token(request: Request):
         access_token = create_access_token(user_id, user["email"])
         
         response = JSONResponse(content={"message": "Token refreshed"})
-        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=900, path="/")
+        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
         return response
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Refresh token expired")
@@ -746,10 +746,19 @@ app.include_router(api_router)
 
 # CORS Configuration
 frontend_url = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
+cors_origins = os.environ.get('CORS_ORIGINS', '*')
+if cors_origins == '*':
+    allow_origins = ["*"]
+    allow_creds = False
+else:
+    allow_origins = cors_origins.split(',')
+    allow_creds = True
+
+# Always allow credentials for known origins
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=[frontend_url, "http://localhost:3000", "*"],
+    allow_origins=[frontend_url, "http://localhost:3000", "https://doc-indexer-ai.preview.emergentagent.com"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
