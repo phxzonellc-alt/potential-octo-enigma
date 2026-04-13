@@ -35,6 +35,7 @@ import {
   X,
   Spinner,
   Check,
+  Scan,
 } from '@phosphor-icons/react';
 import axios from 'axios';
 
@@ -407,6 +408,12 @@ export default function DashboardPage() {
                       <span>{doc.page_count} pages</span>
                       <span className="w-1 h-1 rounded-full bg-[#E5E7EB]"></span>
                       <span>{doc.word_count.toLocaleString()} words</span>
+                      {doc.ocr_used && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#002FA7]/10 text-[#002FA7] text-xs rounded-sm font-medium" data-testid={`ocr-badge-${doc.id}`}>
+                          <Scan size={12} />
+                          OCR
+                        </span>
+                      )}
                     </div>
                     {doc.excerpts && doc.excerpts.length > 0 && (
                       <div className="mt-3 p-2 bg-[#F3F4F6] rounded-sm">

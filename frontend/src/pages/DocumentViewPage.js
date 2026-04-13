@@ -17,6 +17,7 @@ import {
   ChatCircle,
   ChartBar,
   Trash,
+  Scan,
 } from '@phosphor-icons/react';
 import axios from 'axios';
 
@@ -137,6 +138,12 @@ export default function DocumentViewPage() {
                 <span className="font-medium text-[#0A0A0A] truncate max-w-[200px] sm:max-w-[300px]">
                   {document?.original_filename}
                 </span>
+                {document?.ocr_used && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#002FA7]/10 text-[#002FA7] text-xs rounded-sm font-medium" data-testid="ocr-badge">
+                    <Scan size={12} />
+                    OCR Scanned
+                  </span>
+                )}
               </div>
             </div>
             <Button

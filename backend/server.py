@@ -18,6 +18,9 @@ import secrets
 import aiofiles
 import fitz  # PyMuPDF
 from bson import ObjectId
+import pytesseract
+from PIL import Image
+import io
 
 # Configure logging
 logging.basicConfig(
@@ -327,6 +330,63 @@ async def reset_password(data: ResetPasswordRequest):
     
     return {"message": "Password reset successful"}
 
+# ============== PDF EXTRACTION WITH OCR ==============
+
+OCR_MIN_WORDS_THRESHOLD = 5  # If a page has fewer words than this, try OCR
+
+def extract_page_text_with_ocr(page, dpi=300):
+    """Extract text from a PDF page. Falls back to OCR if embedded text is sparse."""
+    text = page.get_text().strip()
+    
+    # If the page has enough embedded text, use it directly
+    if len(text.split()) >= OCR_MIN_WORDS_THRESHOLD:
+        return text, False
+    
+    # Fall back to OCR: render page as image, then run Tesseract
+    try:
+        mat = fitz.Matrix(dpi / 72, dpi / 72)
+        pix = page.get_pixmap(matrix=mat)
+        img_data = pix.tobytes("png")
+        img = Image.open(io.BytesIO(img_data))
+        ocr_text = pytesseract.image_to_string(img).strip()
+        
+        # Use OCR result if it yielded more words
+        if len(ocr_text.split()) > len(text.split()):
+            return ocr_text, True
+        return text, False
+    except Exception as e:
+        logger.warning(f"OCR failed for page: {e}")
+        return text, False
+
+def extract_pdf_content(file_path: str):
+    """Extract all text from a PDF, using OCR for scanned pages."""
+    doc = fitz.open(file_path)
+    page_count = len(doc)
+    full_text = ""
+    pages_text = []
+    ocr_used = False
+    
+    for page_num, page in enumerate(doc):
+        page_text, used_ocr = extract_page_text_with_ocr(page)
+        if used_ocr:
+            ocr_used = True
+        full_text += page_text + "\n"
+        pages_text.append({
+            "page_number": page_num + 1,
+            "text": page_text
+        })
+    
+    doc.close()
+    word_count = len(full_text.split())
+    
+    return {
+        "page_count": page_count,
+        "word_count": word_count,
+        "full_text": full_text,
+        "pages": pages_text,
+        "ocr_used": ocr_used
+    }
+
 # ============== DOCUMENT ENDPOINTS ==============
 
 @api_router.post("/documents/upload")
@@ -347,23 +407,16 @@ async def upload_document(
         content = await file.read()
         await out_file.write(content)
     
-    # Extract text and metadata using PyMuPDF
+    # Extract text and metadata using PyMuPDF + OCR
     try:
-        doc = fitz.open(str(file_path))
-        page_count = len(doc)
-        full_text = ""
-        pages_text = []
-        
-        for page_num, page in enumerate(doc):
-            page_text = page.get_text()
-            full_text += page_text + "\n"
-            pages_text.append({
-                "page_number": page_num + 1,
-                "text": page_text
-            })
-        
-        doc.close()
-        word_count = len(full_text.split())
+        extracted = extract_pdf_content(str(file_path))
+        page_count = extracted["page_count"]
+        word_count = extracted["word_count"]
+        full_text = extracted["full_text"]
+        pages_text = extracted["pages"]
+        ocr_used = extracted["ocr_used"]
+        if ocr_used:
+            logger.info(f"OCR was used for scanned pages in {file.filename}")
     except Exception as e:
         logger.error(f"Error extracting PDF: {e}")
         os.remove(file_path)
@@ -379,6 +432,7 @@ async def upload_document(
         "word_count": word_count,
         "full_text": full_text,
         "pages": pages_text,
+        "ocr_used": ocr_used,
         "uploaded_at": datetime.now(timezone.utc)
     }
     result = await db.documents.insert_one(doc_data)
@@ -389,6 +443,7 @@ async def upload_document(
         "original_filename": file.filename,
         "page_count": page_count,
         "word_count": word_count,
+        "ocr_used": ocr_used,
         "uploaded_at": doc_data["uploaded_at"].isoformat()
     }
 
@@ -414,28 +469,18 @@ async def upload_documents_bulk(
                 content = await file.read()
                 await out_file.write(content)
             
-            doc = fitz.open(str(file_path))
-            page_count = len(doc)
-            full_text = ""
-            pages_text = []
-            
-            for page_num, page in enumerate(doc):
-                page_text = page.get_text()
-                full_text += page_text + "\n"
-                pages_text.append({"page_number": page_num + 1, "text": page_text})
-            
-            doc.close()
-            word_count = len(full_text.split())
+            extracted = extract_pdf_content(str(file_path))
             
             doc_data = {
                 "filename": filename,
                 "original_filename": file.filename,
                 "file_path": str(file_path),
                 "user_id": user["_id"],
-                "page_count": page_count,
-                "word_count": word_count,
-                "full_text": full_text,
-                "pages": pages_text,
+                "page_count": extracted["page_count"],
+                "word_count": extracted["word_count"],
+                "full_text": extracted["full_text"],
+                "pages": extracted["pages"],
+                "ocr_used": extracted["ocr_used"],
                 "uploaded_at": datetime.now(timezone.utc)
             }
             result = await db.documents.insert_one(doc_data)
@@ -444,8 +489,9 @@ async def upload_documents_bulk(
                 "id": str(result.inserted_id),
                 "filename": filename,
                 "original_filename": file.filename,
-                "page_count": page_count,
-                "word_count": word_count,
+                "page_count": extracted["page_count"],
+                "word_count": extracted["word_count"],
+                "ocr_used": extracted["ocr_used"],
                 "uploaded_at": doc_data["uploaded_at"].isoformat()
             })
         except Exception as e:
@@ -473,6 +519,7 @@ async def get_documents(user: dict = Depends(get_current_user)):
             "original_filename": doc["original_filename"],
             "page_count": doc["page_count"],
             "word_count": doc["word_count"],
+            "ocr_used": doc.get("ocr_used", False),
             "uploaded_at": doc["uploaded_at"].isoformat() if isinstance(doc["uploaded_at"], datetime) else doc["uploaded_at"]
         })
     
@@ -499,6 +546,7 @@ async def get_document(document_id: str, user: dict = Depends(get_current_user))
         "word_count": doc["word_count"],
         "full_text": doc["full_text"],
         "pages": doc["pages"],
+        "ocr_used": doc.get("ocr_used", False),
         "uploaded_at": doc["uploaded_at"].isoformat() if isinstance(doc["uploaded_at"], datetime) else doc["uploaded_at"]
     }
 

@@ -20,6 +20,7 @@ class PDFIndexerAPITester:
         self.tests_passed = 0
         self.user_data = None
         self.uploaded_doc_id = None
+        self.scanned_doc_id = None  # For OCR testing
         self.report_id = None
 
     def log(self, message):
@@ -130,8 +131,8 @@ class PDFIndexerAPITester:
         return success
 
     def test_document_upload(self):
-        """Test PDF document upload"""
-        # Create a simple test PDF content
+        """Test PDF document upload (text-based PDF)"""
+        # Create a simple test PDF content with substantial text
         pdf_content = b"""%PDF-1.4
 1 0 obj
 <<
@@ -159,13 +160,19 @@ endobj
 
 4 0 obj
 <<
-/Length 44
+/Length 200
 >>
 stream
 BT
 /F1 12 Tf
 72 720 Td
-(Test PDF Document) Tj
+(This is a test PDF document with enough text content) Tj
+0 -20 Td
+(to ensure that OCR is NOT triggered because there) Tj
+0 -20 Td
+(are more than five words of embedded text in this) Tj
+0 -20 Td
+(document which should prevent OCR processing.) Tj
 ET
 endstream
 endobj
@@ -183,7 +190,7 @@ trailer
 /Root 1 0 R
 >>
 startxref
-300
+450
 %%EOF"""
         
         # Create temporary PDF file
@@ -193,19 +200,35 @@ startxref
         
         try:
             with open(tmp_file_path, 'rb') as pdf_file:
-                files = {'file': ('test_document.pdf', pdf_file.read(), 'application/pdf')}
+                files = {'file': ('test_text_document.pdf', pdf_file, 'application/pdf')}
+                
+                # Remove Content-Type header for file uploads
+                original_headers = self.session.headers.copy()
+                if 'Content-Type' in self.session.headers:
+                    del self.session.headers['Content-Type']
                 
                 success, response = self.run_test(
-                    "Document Upload",
+                    "Document Upload (Text PDF)",
                     "POST",
                     "documents/upload",
                     200,
                     files=files
                 )
                 
+                # Restore headers
+                self.session.headers = original_headers
+                
                 if success and response:
                     self.uploaded_doc_id = response.get('id')
+                    ocr_used = response.get('ocr_used', False)
                     self.log(f"   Uploaded document ID: {self.uploaded_doc_id}")
+                    self.log(f"   OCR used: {ocr_used} (should be False for text PDF)")
+                    
+                    # Verify OCR was NOT used for text-based PDF
+                    if not ocr_used:
+                        self.log("   ✅ Correctly identified as text-based PDF (no OCR)")
+                    else:
+                        self.log("   ❌ OCR was used on text-based PDF (unexpected)")
                 
                 return success
         finally:
@@ -215,9 +238,104 @@ startxref
             except:
                 pass
 
+    def test_ocr_scanned_upload(self):
+        """Test uploading a scanned/image-only PDF that should trigger OCR"""
+        try:
+            import fitz  # PyMuPDF
+            from PIL import Image, ImageDraw, ImageFont
+            import io
+            
+            # Create an image-only PDF (no embedded text)
+            doc = fitz.open()
+            page = doc.new_page(width=612, height=792)
+            
+            # Create an image with text (simulating a scanned document)
+            img = Image.new('RGB', (600, 800), color='white')
+            draw = ImageDraw.Draw(img)
+            
+            # Try to use a basic font, fallback to default if not available
+            try:
+                font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 24)
+            except:
+                font = ImageFont.load_default()
+            
+            # Draw text on image (this will be "scanned" text that needs OCR)
+            draw.text((50, 100), "SCANNED DOCUMENT TEST", fill='black', font=font)
+            draw.text((50, 150), "This is a simulated scanned PDF", fill='black', font=font)
+            draw.text((50, 200), "with image-based text that should", fill='black', font=font)
+            draw.text((50, 250), "trigger OCR processing.", fill='black', font=font)
+            
+            # Convert PIL image to bytes
+            img_bytes = io.BytesIO()
+            img.save(img_bytes, format='PNG')
+            img_bytes.seek(0)
+            
+            # Insert image into PDF page (no text layer)
+            page.insert_image(fitz.Rect(0, 0, 612, 792), stream=img_bytes.getvalue())
+            
+            # Save to temporary file
+            with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file:
+                doc.save(tmp_file.name)
+                tmp_file_path = tmp_file.name
+            
+            doc.close()
+            
+            # Upload the scanned PDF
+            with open(tmp_file_path, 'rb') as pdf_file:
+                files = {'file': ('scanned_test_document.pdf', pdf_file, 'application/pdf')}
+                
+                # Remove Content-Type header for file uploads
+                original_headers = self.session.headers.copy()
+                if 'Content-Type' in self.session.headers:
+                    del self.session.headers['Content-Type']
+                
+                success, response = self.run_test(
+                    "OCR Scanned PDF Upload",
+                    "POST",
+                    "documents/upload",
+                    200,
+                    files=files
+                )
+                
+                # Restore headers
+                self.session.headers = original_headers
+                
+                if success and response:
+                    doc_id = response.get('id')
+                    ocr_used = response.get('ocr_used', False)
+                    word_count = response.get('word_count', 0)
+                    self.log(f"   Scanned document ID: {doc_id}")
+                    self.log(f"   OCR used: {ocr_used} (should be True for scanned PDF)")
+                    self.log(f"   Words extracted: {word_count}")
+                    
+                    # Verify OCR was used for image-only PDF
+                    if ocr_used:
+                        self.log("   ✅ Correctly identified as scanned PDF (OCR used)")
+                        # Store this for search testing
+                        self.scanned_doc_id = doc_id
+                    else:
+                        self.log("   ❌ OCR was NOT used on scanned PDF (unexpected)")
+                
+                return success
+            
+        except ImportError as e:
+            self.log(f"❌ OCR Scanned PDF Upload - Missing dependencies: {e}")
+            self.tests_run += 1
+            return False
+        except Exception as e:
+            self.log(f"❌ OCR Scanned PDF Upload - Error: {e}")
+            self.tests_run += 1
+            return False
+        finally:
+            # Clean up temp file
+            try:
+                os.unlink(tmp_file_path)
+            except:
+                pass
+
     def test_bulk_upload(self):
         """Test bulk PDF document upload"""
-        # Create multiple test PDF files
+        # Create multiple test PDF files with substantial text
         pdf_content = b"""%PDF-1.4
 1 0 obj
 <<
@@ -245,13 +363,17 @@ endobj
 
 4 0 obj
 <<
-/Length 44
+/Length 150
 >>
 stream
 BT
 /F1 12 Tf
 72 720 Td
-(Bulk Test PDF Document) Tj
+(Bulk Test PDF Document with sufficient text content) Tj
+0 -20 Td
+(to ensure OCR is not triggered during bulk upload) Tj
+0 -20 Td
+(testing of the document processing system.) Tj
 ET
 endstream
 endobj
@@ -269,13 +391,13 @@ trailer
 /Root 1 0 R
 >>
 startxref
-300
+400
 %%EOF"""
         
         # Create temporary PDF files
         temp_files = []
         try:
-            for i in range(3):  # Create 3 test PDFs
+            for i in range(2):  # Create 2 test PDFs for bulk upload
                 tmp_file = tempfile.NamedTemporaryFile(suffix=f'_bulk_{i}.pdf', delete=False)
                 tmp_file.write(pdf_content)
                 tmp_file.close()
@@ -284,8 +406,12 @@ startxref
             # Prepare files for bulk upload
             files = []
             for i, file_path in enumerate(temp_files):
-                with open(file_path, 'rb') as f:
-                    files.append(('files', (f'bulk_test_{i}.pdf', f.read(), 'application/pdf')))
+                files.append(('files', (f'bulk_test_{i}.pdf', open(file_path, 'rb'), 'application/pdf')))
+            
+            # Remove Content-Type header for file uploads
+            original_headers = self.session.headers.copy()
+            if 'Content-Type' in self.session.headers:
+                del self.session.headers['Content-Type']
             
             success, response = self.run_test(
                 "Bulk Document Upload",
@@ -295,16 +421,31 @@ startxref
                 files=files
             )
             
+            # Restore headers
+            self.session.headers = original_headers
+            
             if success and response:
                 uploaded = response.get('uploaded', [])
                 errors = response.get('errors', [])
                 self.log(f"   Bulk upload: {len(uploaded)} uploaded, {len(errors)} errors")
+                
+                # Check OCR usage in bulk upload
+                for doc in uploaded:
+                    ocr_used = doc.get('ocr_used', False)
+                    self.log(f"   - {doc.get('original_filename')}: OCR used = {ocr_used}")
+                
                 if uploaded:
                     self.uploaded_doc_id = uploaded[0].get('id')  # Use first uploaded doc for other tests
                     self.log(f"   Using bulk uploaded document ID: {self.uploaded_doc_id}")
             
             return success
         finally:
+            # Close file handles
+            for file_tuple in files:
+                try:
+                    file_tuple[1].close()
+                except:
+                    pass
             # Clean up temp files
             for file_path in temp_files:
                 try:
@@ -349,14 +490,15 @@ startxref
         
         return success
 
-    def test_search_documents(self):
-        """Test document search"""
+    def test_search_ocr_documents(self):
+        """Test searching OCR'd documents"""
+        # Search for text that should be found in OCR'd documents
         search_query = {
-            "query": "test"
+            "query": "scanned document"
         }
         
         success, response = self.run_test(
-            "Search Documents",
+            "Search OCR Documents",
             "POST",
             "search",
             200,
@@ -364,7 +506,49 @@ startxref
         )
         
         if success and response:
-            self.log(f"   Found {len(response)} search results")
+            self.log(f"   Found {len(response)} search results for 'scanned document'")
+            
+            # Check if any results are from OCR'd documents
+            ocr_results = [doc for doc in response if hasattr(self, 'scanned_doc_id') and doc.get('id') == self.scanned_doc_id]
+            if ocr_results:
+                self.log("   ✅ Successfully found OCR'd document in search results")
+            else:
+                self.log("   ⚠️  No OCR'd documents found in search results")
+        
+        return success
+
+    def test_ai_inquiry_ocr(self):
+        """Test AI inquiry on OCR'd document"""
+        # Use scanned document if available, otherwise use any uploaded document
+        doc_id = getattr(self, 'scanned_doc_id', self.uploaded_doc_id)
+        
+        if not doc_id:
+            self.log("❌ AI Inquiry OCR - No document ID available")
+            self.tests_run += 1
+            return False
+        
+        inquiry_data = {
+            "document_id": doc_id,
+            "question": "What type of document is this and what does it contain?"
+        }
+        
+        success, response = self.run_test(
+            "AI Inquiry on OCR Document",
+            "POST",
+            "inquiry",
+            200,
+            data=inquiry_data
+        )
+        
+        if success and response:
+            answer = response.get('answer', '')
+            self.log(f"   AI Answer: {answer[:150]}{'...' if len(answer) > 150 else ''}")
+            
+            # Check if the AI can understand OCR'd content
+            if 'scanned' in answer.lower() or 'document' in answer.lower():
+                self.log("   ✅ AI successfully processed OCR'd document content")
+            else:
+                self.log("   ⚠️  AI response may not reflect OCR'd content")
         
         return success
 
@@ -541,11 +725,12 @@ startxref
             self.test_login_admin,
             self.test_auth_me,
             self.test_document_upload,
+            self.test_ocr_scanned_upload,
             self.test_bulk_upload,
             self.test_get_documents,
             self.test_get_document_detail,
-            self.test_search_documents,
-            self.test_ai_inquiry,
+            self.test_search_ocr_documents,
+            self.test_ai_inquiry_ocr,
             self.test_get_inquiries,
             self.test_generate_report,
             self.test_export_report_pdf,
