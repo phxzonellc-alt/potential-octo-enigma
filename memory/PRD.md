@@ -8,39 +8,29 @@ Build an app that will search, index, allow inquiries and generate report from a
 - **Backend**: FastAPI + MongoDB + Motor (port 8001)
 - **AI**: Emergent LLM Key → Gemini 2.5 Flash (PDF Q&A) + OpenAI GPT-5.2 (Reports)
 - **PDF Processing**: PyMuPDF (fitz) for text extraction + PDF generation
+- **OCR**: Tesseract + pytesseract + Pillow for scanned document support
 - **Auth**: JWT + httpOnly cookies + bcrypt
-
-## User Personas
-- **Document analyst** — uploads PDFs, searches content, generates reports
-- **Researcher** — asks AI questions about document content
-- **Admin** — manages platform (seeded account)
 
 ## Core Requirements (All Implemented)
 1. PDF upload & text extraction ✅
-2. Bulk PDF upload (multiple files at once) ✅
-3. Full-text search across all documents ✅
-4. AI-powered Q&A (Gemini with PDF attachment) ✅
-5. AI report generation (summary/detailed/comparison via GPT-5.2) ✅
-6. Export reports as downloadable PDFs ✅
-7. User authentication (JWT, register/login/logout) ✅
-8. Document management (CRUD) ✅
+2. Bulk PDF upload ✅
+3. OCR for scanned/image PDFs ✅
+4. Full-text search ✅
+5. AI-powered Q&A (Gemini) ✅
+6. AI report generation (GPT-5.2) ✅
+7. Export reports as PDF ✅
+8. User authentication ✅
 9. User-friendly Swiss design ✅
 
-## What's Been Implemented
-### Phase 1 (April 13, 2026)
-- Full auth system, PDF upload/extraction, search, AI Q&A, report generation, all UI pages
-
-### Phase 2 (April 13, 2026)
-- Bulk PDF upload endpoint + multi-file UI
-- Report PDF export with formatted layout (headings, bullets, branding)
+## Implementation Timeline
+- Phase 1 (Apr 13): Core features - auth, upload, search, AI Q&A, reports
+- Phase 2 (Apr 13): Bulk upload + PDF export
+- Phase 3 (Apr 13): OCR support for scanned PDFs
 
 ## Prioritized Backlog
 ### P1 (Next)
-- OCR support for scanned PDFs (Tesseract/pytesseract)
 - Document tagging/categorization
 - Report history page
-
 ### P2 (Future)
 - Team/shared document spaces
-- Advanced search filters (date, page range)
-- Document version history
+- Advanced search filters
