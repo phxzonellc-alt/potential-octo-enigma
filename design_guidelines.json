@@ -1,0 +1,99 @@
+{
+  "theme": "light",
+  "archetype": "4 (Swiss & High-Contrast)",
+  "typography": {
+    "heading_font": "Chivo",
+    "body_font": "IBM Plex Sans",
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight",
+      "h3": "text-xl sm:text-2xl",
+      "h4": "text-lg sm:text-xl",
+      "body": "text-base",
+      "small": "text-sm",
+      "overline": "uppercase text-xs tracking-[0.2em]"
+    },
+    "rules": "Never use 'Inter', 'Roboto', 'Open Sans', 'Lato', or 'Syne' for headings. Never use 'Space Grotesk' on the dashboard."
+  },
+  "colors": {
+    "palette": {
+      "background": "#FFFFFF",
+      "foreground": "#0A0A0A",
+      "card": "#F8F9FA",
+      "card_foreground": "#0A0A0A",
+      "primary": "#002FA7",
+      "primary_foreground": "#FFFFFF",
+      "secondary": "#F3F4F6",
+      "secondary_foreground": "#111827",
+      "muted": "#F3F4F6",
+      "muted_foreground": "#6B7280",
+      "accent": "#FF3B30",
+      "accent_foreground": "#FFFFFF",
+      "border": "#E5E7EB",
+      "ring": "#002FA7"
+    },
+    "rules": "Do not use purple or teal anywhere. Avoid full-screen gradients. Use International Klein Blue (#002FA7) as the brand primary and Signal Red (#FF3B30) for destructive actions."
+  },
+  "spacing_and_layout": {
+    "philosophy": "Generous Spacing Philosophy - use p-8 to p-12 for breathing room. 1px borders with border-collapse for technical dashboard look.",
+    "dashboard_grid": "grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4. Every pixel utilized. h-full on children.",
+    "marketing_grid": "Bento Grid Protocol. grid-cols-1 md:grid-cols-8 lg:grid-cols-12 gap-8 to gap-12.",
+    "border_radius": "max 8px border-radius (rounded-md or rounded-sm). Sharp edges preferred.",
+    "alignment": "Mobile-First. Left-align paragraphs and dense content."
+  },
+  "components": {
+    "strategy": "Shadcn components heavily customized. Flat, rectangular, dense styles for dashboard. Avoid standard card component shadows - go flat with 1px borders.",
+    "header": "Crystal Glass: backdrop-blur-xl bg-white/70, 1px border-b border-black/5, shadow-sm",
+    "dashboard_cards": "Flat background, 1px subtle border (border-border), no shadow. Hover: -translate-y-1 shadow-lg",
+    "forms": "Never use native input. Use Shadcn Input, Select, Form, Checkbox.",
+    "icons": "Phosphor Icons (@phosphor-icons/react) for dense dashboards. (yarn add @phosphor-icons/react)"
+  },
+  "motion": {
+    "interactions": "Hover states must explicitly set text color (e.g., hover:bg-slate-900 hover:text-white). Focus states must have higher contrast.",
+    "transitions": "Use specific properties, e.g., transition: transform 0.2s ease, opacity 0.2s ease"
+  },
+  "media": {
+    "images": [
+      {
+        "category": "hero_background",
+        "url": "https://static.prod-images.emergentagent.com/jobs/ff5a7c15-d9c3-4af3-be62-e367d2518df8/images/f2bd2336285419ffc34b4d8db8eda781eacdb07a307ddda061ad3dc622c7159f.png",
+        "description": "Abstract 3D rendering of glass sheets turning into data particles. Use behind the main headline or alongside on marketing pages."
+      },
+      {
+        "category": "empty_state",
+        "url": "https://static.prod-images.emergentagent.com/jobs/ff5a7c15-d9c3-4af3-be62-e367d2518df8/images/b69c75ccb538649e33e72ad81c89c34aca348065f85fce73a0a39412f8e6a11e.png",
+        "description": "Minimalist blue line art for an empty dashboard or 'No documents' state."
+      },
+      {
+        "category": "user_avatar_1",
+        "url": "https://images.unsplash.com/photo-1762522926157-bcc04bf0b10a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NjZ8MHwxfHNlYXJjaHwyfHxwcm9mZXNzaW9uYWwlMjBjb3Jwb3JhdGUlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc3NjA5NDAzOXww&ixlib=rb-4.1.0&q=85",
+        "description": "Professional user headshot for profile/navbar."
+      },
+      {
+        "category": "user_avatar_2",
+        "url": "https://images.pexels.com/photos/14589344/pexels-photo-14589344.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Secondary professional user headshot."
+      },
+      {
+        "category": "logo_placeholder",
+        "url": "https://images.unsplash.com/photo-1660792734675-63a875d406b3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Nzd8MHwxfHNlYXJjaHwxfHxjb21wYW55JTIwbG9nbyUyMG1vZGVybiUyMG1pbmltYWxpc3QlMjB3aGl0ZSUyMGJhY2tncm91bmR8ZW58MHx8fHwxNzc2MDk0MDM5fDA&ixlib=rb-4.1.0&q=85",
+        "description": "Clean company logo replacement or document placeholder."
+      }
+    ]
+  },
+  "accessibility": {
+    "testing": "All interactive and key informational elements MUST include a data-testid attribute (kebab-case, role-based).",
+    "contrast": "Minimum 4.5:1 for normal text. Must respect prefers-reduced-motion."
+  },
+  "instructions_to_main_agent": [
+    "Follow the provided color palette strictly. Map these colors to the Tailwind configuration.",
+    "Use Chivo for headings and IBM Plex Sans for body text. Load from Google Fonts.",
+    "Do not use generic Shadcn card shadows. Override with 1px border and flat backgrounds as specified in components section.",
+    "For the dashboard, use the 'Control Room' grid pattern with tight gaps and utilized space.",
+    "Implement the 'Crystal Glass' effect on the top sticky navigation header.",
+    "Do NOT use 'Inter', 'Roboto', 'Open Sans', 'Lato', or 'Syne' anywhere for headings.",
+    "Use Phosphor icons. Command: yarn add @phosphor-icons/react",
+    "Never use placeholder image domains. Only use the URLs provided in the media section.",
+    "Add data-testid attributes to all interactive and key UI components for testing."
+  ]
+}
